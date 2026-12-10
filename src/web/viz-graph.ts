@@ -8,7 +8,7 @@
 import {
   COLORS, TIMELINE_CAP, NODE_GC_MAX_AGE_MS,
   state, vis, markDirty, parseMcpName,
-  type VizNode, type DrawBucketEntry,
+  type VizNode, type DrawBucketEntry, type ToolEnd,
 } from './viz-state.ts';
 import { layoutDirtyRoots, markLayoutDirty } from './viz-layout.ts';
 import { markNarratorDirty } from './viz-narrator.ts';
@@ -274,6 +274,23 @@ function onPreToolUse(evt: HookEvent, sid: string, ts: string) {
   // Une ligne du fil n'est jamais repeinte : la relance en écrit une neuve, qui la montre en cours.
   const resumed = reopenResumedSubagent(evt);
   if (resumed) addTimelineEntry(evt, resumed.id, 'agent', resumed.label, resumed.sub);
+  // Les deux heures sont celles de l'écriture des hooks, dans le désordre : aucune durée n'en sort.
+  const early = state.earlyToolEnds.get(tid);
+  if (early) { state.earlyToolEnds.delete(tid); endToolNode(n, early); n.duration = null; }
+}
+
+function endToolNode(n: VizNode, end: ToolEnd) {
+  n.status = end.outcome; n.data = end.data; n.endTime = end.endTime;
+  if (end.outcome === 'error') n.color = COLORS.error;
+  n.duration = calcDuration(n.startTime, end.endTime);
+  setRunning(n.id, false);
+}
+
+// Sans nœud, la fin attend son début, sauf sans identifiant : rien ne les relierait.
+function settleToolNode(tid: string, end: ToolEnd) {
+  const n = state.nodes.get(`t:${tid}`);
+  if (n) endToolNode(n, end);
+  else if (tid) state.earlyToolEnds.set(tid, end);
 }
 
 // L'échec l'emporte : Antigravity annonce la fin d'un outil, puis son échec lu plus tard
@@ -294,12 +311,7 @@ function countToolEnd(tid: string, outcome: 'done' | 'error') {
 
 function onPostToolUse(evt: HookEvent, sid: string, ts: string) {
   const tid = evt.tool_use_id || '';
-  const n = state.nodes.get(`t:${tid}`);
-  if (n) {
-    n.status = 'done'; n.data = evt; n.endTime = ts;
-    n.duration = calcDuration(n.startTime, ts);
-    setRunning(n.id, false);
-  }
+  settleToolNode(tid, { outcome: 'done', data: evt, endTime: ts });
   countToolEnd(tid, 'done');
   settleLaunchedSubagent(evt, ts, 'done');
   settleStoppedSubagent(evt, ts);
@@ -315,16 +327,11 @@ function onPostToolUse(evt: HookEvent, sid: string, ts: string) {
 
 function onPostToolUseFailure(evt: HookEvent, sid: string, ts: string) {
   const tid = evt.tool_use_id || '';
-  const n = state.nodes.get(`t:${tid}`);
-  if (n) {
-    n.status = 'error'; n.color = COLORS.error; n.data = evt;
-    n.endTime = evt.ended_at || ts; n.duration = calcDuration(n.startTime, n.endTime);
-    setRunning(n.id, false);
-  }
+  settleToolNode(tid, { outcome: 'error', data: evt, endTime: evt.ended_at || ts });
   settleLaunchedSubagent(evt, ts, 'error');
   countToolEnd(tid, 'error');
-  // HORS du `if (n)` : un echec dont le noeud manque (PreToolUse non recu, noeud deja
-  // ramasse) se compte aussi. Et EN DERNIER : l'abonne de `recordError`, synchrone, repeint
+  // Qu'il ait un noeud ou non (PreToolUse pas encore recu, noeud deja ramasse), un echec
+  // se compte. Et EN DERNIER : l'abonne de `recordError`, synchrone, repeint
   // le flux d'apres le STATUT des noeuds, qui doit deja porter la mutation ci-dessus.
   recordError(evt);
 }

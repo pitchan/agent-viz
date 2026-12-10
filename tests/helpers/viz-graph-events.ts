@@ -13,6 +13,7 @@ export function resetGraph(): void {
   state.timelineEntries.length = 0;
   state.eventSeq = 0;
   state.startTimes.clear();
+  state.earlyToolEnds.clear();
   state.forkedAgentParents.clear();
   state.workflowSubagents.clear();
   state.runningWorkflows.clear();
