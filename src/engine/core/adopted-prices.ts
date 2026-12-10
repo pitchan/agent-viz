@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { AdoptedPrice, AdoptedPrices, ModelPrices } from './pricing.ts';
+import type { AdoptedPrice, AdoptedPrices, LongPromptPrices, ModelPrices } from './pricing.ts';
 
 /** Le fichier des prix adoptés, à côté de la base de l'observatoire. */
 export function adoptedPricesPath(home: string): string {
@@ -39,12 +39,20 @@ function pricesOf(v: unknown): ModelPrices | null {
   return { input, output, cacheCreate, cacheRead };
 }
 
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
+
+function longPromptOf(v: unknown): LongPromptPrices | null {
+  if (!isObj(v) || !isCount(v.above)) return null;
+  const prices = pricesOf(v.prices);
+  return prices === null ? null : { above: v.above, prices };
+}
+
 function entryOf(v: unknown, where: string): AdoptedPrice {
   const fail = (why: string): never => { throw new Error(`${where} : ${why}`); };
   if (!isObj(v)) return fail('entrée qui n’est pas un objet');
   const prices = pricesOf(v.prices) ?? fail('prices : quatre tarifs finis ≥ 0 attendus');
   const maxInput = v.maxInput;
-  if (typeof maxInput !== 'number' || !Number.isInteger(maxInput) || maxInput <= 0) return fail('maxInput : entier > 0 attendu');
+  if (!isCount(maxInput)) return fail('maxInput : entier > 0 attendu');
   const from = v.from;
   if (from !== null && !isIso(from)) return fail('from : null ou date ISO attendu');
   const replaces = v.replaces === null ? null : (pricesOf(v.replaces) ?? fail('replaces : null ou quatre tarifs attendus'));
@@ -52,7 +60,16 @@ function entryOf(v: unknown, where: string): AdoptedPrice {
   const adoptedAt = v.adoptedAt;
   if (!isIso(adoptedAt)) return fail('adoptedAt : date ISO attendue');
   if (v.source !== 'anthropic') fail('source : « anthropic » attendue');
-  return { prices, maxInput, from, replaces, adoptedAt, source: 'anthropic' };
+  const fast = v.fast === undefined ? undefined : (pricesOf(v.fast) ?? fail('fast : quatre tarifs finis ≥ 0 attendus'));
+  const longPrompt = v.longPrompt === undefined ? undefined
+    : (longPromptOf(v.longPrompt) ?? fail('longPrompt : { above: entier > 0, prices: quatre tarifs } attendu'));
+  // Le barème n'applique ces deux tarifs qu'à un modèle nouveau : ailleurs, ils seraient ignorés.
+  if (from !== null && (fast !== undefined || longPrompt !== undefined)) fail('fast et longPrompt ne vont qu’avec un modèle nouveau (from null)');
+  return {
+    prices, maxInput, from, replaces, adoptedAt, source: 'anthropic',
+    ...(fast !== undefined && { fast }),
+    ...(longPrompt !== undefined && { longPrompt }),
+  };
 }
 
 export function parseAdoptedPrices(json: unknown, origin: string): AdoptedPrices {

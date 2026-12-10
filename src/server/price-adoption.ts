@@ -32,6 +32,8 @@ function createPriceAdoption(deps: AdoptionDeps) {
         replaces: nouveau || drift.embedded === null ? null : { ...drift.embedded },
         adoptedAt: deps.now().toISOString(),
         source: 'anthropic',
+        ...(drift.fast !== undefined && { fast: { ...drift.fast } }),
+        ...(drift.longPrompt !== undefined && { longPrompt: { above: drift.longPrompt.above, prices: { ...drift.longPrompt.prices } } }),
       };
       const before = await deps.read();
       const next: AdoptedPrices = { ...before, [model]: [...(before[model] ?? []), entry] };

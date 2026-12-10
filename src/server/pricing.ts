@@ -13,9 +13,10 @@
 
 import https from 'node:https';
 import { normalizeModel } from '../engine/core/pricing.ts';
-import type { ModelPrices, PricePeriod, Pricing } from '../engine/core/pricing.ts';
+import type { LongPromptPrices, ModelPrices, PricePeriod, Pricing } from '../engine/core/pricing.ts';
 import { currentPricing } from './pricing-state.ts';
-import { parseModelsPage, parsePricingPage } from './official-pricing.ts';
+import { officialTiers, parseModelsPage, parsePricingPage } from './official-pricing.ts';
+import type { OfficialTiers } from './official-pricing.ts';
 
 // Les deux pages officielles, dans leur version Markdown : les tarifs, et la fenêtre
 // de contexte que la page des tarifs ne porte pas.
@@ -112,7 +113,12 @@ interface Drift {
   /** Fenêtre de contexte à retenir ; null quand la page des modèles ne porte pas ce
    *  modèle nouveau — il ne peut alors pas être adopté. */
   maxInput: number | null;
+  /** Tarif rapide et prompts longs d'un modèle nouveau, quand la page lui en donne. */
+  fast?: ModelPrices;
+  longPrompt?: LongPromptPrices;
 }
+
+const NO_TIERS: OfficialTiers = { fast: new Map(), longPrompt: new Map() };
 
 const FIELDS = ['input', 'output', 'cacheCreate', 'cacheRead'] as const;
 
@@ -122,7 +128,8 @@ const FIELDS = ['input', 'output', 'cacheCreate', 'cacheRead'] as const;
 // news. `at` (tests) defaults to "now": a known model is compared against the
 // rate in effect at that instant.
 function officialDrift(
-  official: ReadonlyMap<string, ModelPrices>, windows: ReadonlyMap<string, number>, at?: string,
+  official: ReadonlyMap<string, ModelPrices>, windows: ReadonlyMap<string, number>,
+  tiers: OfficialTiers = NO_TIERS, at?: string,
 ): Drift[] {
   const drifts: Drift[] = [];
   for (const [model, upstream] of official) {
@@ -132,7 +139,15 @@ function officialDrift(
       const max = fv && familyMaxVersion(fv.family);
       const isNew = !!(fv && max
         && (fv.version[0] > max[0] || (fv.version[0] === max[0] && fv.version[1] > max[1])));
-      if (isNew) drifts.push({ model, kind: 'modele-nouveau', official: upstream, embedded: null, maxInput: windows.get(model) ?? null });
+      const fast = tiers.fast.get(model);
+      const longPrompt = tiers.longPrompt.get(model);
+      if (isNew) {
+        drifts.push({
+          model, kind: 'modele-nouveau', official: upstream, embedded: null, maxInput: windows.get(model) ?? null,
+          ...(fast !== undefined && { fast }),
+          ...(longPrompt !== undefined && { longPrompt }),
+        });
+      }
       continue;
     }
     if (FIELDS.some(f => Math.abs(local[f] - upstream[f]) > Math.abs(local[f]) * 1e-9)) {
@@ -205,7 +220,8 @@ function fetchText(url: string): Promise<string> {
 async function loadPricing(): Promise<string | null> {
   try {
     const [pricingPage, modelsPage] = await Promise.all([fetchText(PRICING_URL), fetchText(MODELS_URL)]);
-    const drifts = officialDrift(parsePricingPage(pricingPage), parseModelsPage(modelsPage));
+    const base = parsePricingPage(pricingPage);
+    const drifts = officialDrift(base, parseModelsPage(modelsPage), officialTiers(pricingPage, base));
     recordDrifts({ checkedAt: new Date().toISOString(), drifts });
     return null;
   } catch (err) {

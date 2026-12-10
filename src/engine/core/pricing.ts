@@ -62,7 +62,8 @@ const FAST_PRICES: Record<string, ModelPrices> = {
 // Tarif par longueur de prompt : un appel dont le prompt dépasse `above` jetons paie ces prix
 // sur tous ses jetons, sortie comprise. Le prompt est tout ce que le modèle reçoit : entrée,
 // écritures et relectures de cache.
-const LONG_PROMPT_PRICES: Record<string, { above: number; prices: ModelPrices }> = {
+export interface LongPromptPrices { above: number; prices: ModelPrices }
+const LONG_PROMPT_PRICES: Record<string, LongPromptPrices> = {
   'claude-haiku-5-5': { above: 100_000, prices: { input: 5e-7, output: 2.5e-6, cacheCreate: 6.25e-7, cacheRead: 5e-8 } },
 };
 
@@ -159,6 +160,10 @@ export interface AdoptedPrice {
   replaces: ModelPrices | null;
   adoptedAt: string;
   source: 'anthropic';
+  /** Tarif du mode rapide d'un modèle nouveau ; absent quand la page n'en donne pas. */
+  fast?: ModelPrices;
+  /** Tarif des prompts longs d'un modèle nouveau ; absent quand la page n'en donne pas. */
+  longPrompt?: LongPromptPrices;
 }
 export type AdoptedPrices = Readonly<Record<string, readonly AdoptedPrice[]>>;
 export interface AdoptionMark { source: 'anthropic'; adoptedAt: string; from: string | null }
@@ -171,7 +176,12 @@ export interface Pricing {
   priceTable(): PriceTable;
 }
 
-type PriceAt = (model: string, at: string) => ModelPrices | undefined;
+// Ce que la formule lit du barème : le tarif daté, le tarif rapide et les prompts longs.
+interface Lookup {
+  priceAt: (model: string, at: string) => ModelPrices | undefined;
+  fast: Record<string, ModelPrices>;
+  long: Record<string, LongPromptPrices>;
+}
 
 const FIELDS = ['input', 'output', 'cacheCreate', 'cacheRead'] as const;
 const samePrices = (a: ModelPrices, b: ModelPrices): boolean => FIELDS.every((f) => a[f] === b[f]);
@@ -179,10 +189,10 @@ const samePrices = (a: ModelPrices, b: ModelPrices): boolean => FIELDS.every((f)
 const own = <T>(rec: Record<string, T>, key: string): T | undefined =>
   (Object.hasOwn(rec, key) ? rec[key] : undefined);
 
-// Seul `"fast"` change de barème ; un modèle absent de FAST_PRICES rend undefined,
+// Seul `"fast"` change de barème ; un modèle sans tarif rapide rend undefined,
 // donc un coût inconnu, jamais le tarif normal.
-function pricesFor(priceAt: PriceAt, norm: string, at: string | undefined, speed: unknown): ModelPrices | undefined {
-  return speed === 'fast' ? own(FAST_PRICES, norm) : priceAt(norm, at ?? new Date().toISOString());
+function pricesFor(lk: Lookup, norm: string, at: string | undefined, speed: unknown): ModelPrices | undefined {
+  return speed === 'fast' ? own(lk.fast, norm) : lk.priceAt(norm, at ?? new Date().toISOString());
 }
 
 /** Libellé lisible (« Opus 5.5 ») d'un id canonique ; l'id tel quel hors forme. */
@@ -202,7 +212,7 @@ export function deriveLabel(id: string): string {
  * cette date ; sans date, le tarif courant.
  */
 function costWith(
-  priceAt: PriceAt,
+  lk: Lookup,
   usage: RawUsage,
   model: string | null | undefined,
   at?: string,
@@ -213,9 +223,9 @@ function costWith(
   // champs, et `"cache_creation": null`, du JSON valide, faisait LEVER cette fonction. Le serveur
   // calcule son coût ici lui aussi : sans ces deux gardes, la panne le toucherait.
   const u: RawUsage = isRecord(usage) ? usage : {};
-  const base = norm !== null ? pricesFor(priceAt, norm, at, u.speed) : undefined;
+  const base = norm !== null ? pricesFor(lk, norm, at, u.speed) : undefined;
   if (norm === null || base === undefined) return { usd: null, known: false, model: norm };
-  const long = own(LONG_PROMPT_PRICES, norm);
+  const long = own(lk.long, norm);
   const prompt = countOrZero(u.input_tokens) + countOrZero(u.cache_creation_input_tokens) + countOrZero(u.cache_read_input_tokens);
   const p = long !== undefined && prompt > long.above ? long.prices : base;
 
@@ -249,12 +259,12 @@ export type PricingKind = 'tarife' | 'zero-voulu' | 'inconnu';
  *  inscrit dans ZERO_COST ; un 'inconnu' est un tarif qu'on ne connaît pas et
  *  qu'on n'invente pas. */
 function kindWith(
-  priceAt: PriceAt, model: string | null | undefined, at: string | undefined, speed: string | null | undefined,
+  lk: Lookup, model: string | null | undefined, at: string | undefined, speed: string | null | undefined,
 ): PricingKind {
   const norm = normalizeModel(model);
   if (norm === null) return 'inconnu';
   if (own(ZERO_COST, norm) !== undefined) return 'zero-voulu';
-  return pricesFor(priceAt, norm, at, speed) === undefined ? 'inconnu' : 'tarife';
+  return pricesFor(lk, norm, at, speed) === undefined ? 'inconnu' : 'tarife';
 }
 
 export interface PriceTableEntry {
@@ -269,7 +279,7 @@ export interface PriceTableEntry {
   /** Tarif du mode rapide ; null pour un modèle qui n'en a pas. */
   fast: ModelPrices | null;
   /** Tarif des prompts de plus de `above` jetons ; null pour un modèle au prix unique. */
-  longPrompt: { above: number; prices: ModelPrices } | null;
+  longPrompt: LongPromptPrices | null;
   /** Présent quand le tarif courant vient de la page des tarifs d'Anthropic. */
   adopted: AdoptionMark | null;
 }
@@ -287,6 +297,8 @@ interface Bareme {
   history: Record<string, PricePeriod[]>;
   info: Record<string, { label: string; maxInput: number }>;
   marks: Record<string, AdoptionMark>;
+  fast: Record<string, ModelPrices>;
+  long: Record<string, LongPromptPrices>;
 }
 
 // La table embarquée garde le dernier mot : une adoption ne s'applique que tant
@@ -296,6 +308,8 @@ function mergeAdopted(adopted: AdoptedPrices): Bareme {
   const history: Record<string, PricePeriod[]> = {};
   const info = { ...MODEL_INFO };
   const marks: Record<string, AdoptionMark> = {};
+  const fast: Record<string, ModelPrices> = { ...FAST_PRICES };
+  const long: Record<string, LongPromptPrices> = { ...LONG_PROMPT_PRICES };
   for (const [model, list] of Object.entries(adopted)) {
     const ordered = [...list].sort((a, b) => (a.from ?? '').localeCompare(b.from ?? ''));
     for (const a of ordered) {
@@ -303,6 +317,8 @@ function mergeAdopted(adopted: AdoptedPrices): Bareme {
       if (a.from === null) {
         if (own(PRICES, model) !== undefined) continue;
         info[model] = { label: deriveLabel(model), maxInput: a.maxInput };
+        if (a.fast !== undefined) fast[model] = a.fast;
+        if (a.longPrompt !== undefined) long[model] = a.longPrompt;
       } else {
         if (current === undefined || a.replaces === null || !samePrices(current, a.replaces)) continue;
         history[model] = [...(own(history, model) ?? []), { until: a.from, prices: current }];
@@ -311,7 +327,7 @@ function mergeAdopted(adopted: AdoptedPrices): Bareme {
       marks[model] = { source: a.source, adoptedAt: a.adoptedAt, from: a.from };
     }
   }
-  return { prices, history, info, marks };
+  return { prices, history, info, marks, fast, long };
 }
 
 // Chaque appel rend des copies fraîches : la table de prix ne peut pas être
@@ -323,8 +339,8 @@ function tableOf(b: Bareme): PriceTable {
     entries: Object.entries(b.prices).map(([model, prices]) => {
       const info = own(b.info, model);
       const mark = own(b.marks, model);
-      const fast = own(FAST_PRICES, model);
-      const long = own(LONG_PROMPT_PRICES, model);
+      const fast = own(b.fast, model);
+      const long = own(b.long, model);
       return {
         model,
         // Un modèle sans descriptif reste visible (libellé = identifiant) ;
@@ -345,15 +361,19 @@ function tableOf(b: Bareme): PriceTable {
 /** Le barème du produit : table embarquée + prix adoptés. Aucune I/O. */
 export function createPricing(adopted: AdoptedPrices): Pricing {
   const b = mergeAdopted(adopted);
-  const priceAt: PriceAt = (model, at) => {
-    for (const period of own(b.history, model) ?? []) {
-      if (at < period.until) return period.prices;
-    }
-    return own(b.prices, model);
+  const lk: Lookup = {
+    priceAt: (model, at) => {
+      for (const period of own(b.history, model) ?? []) {
+        if (at < period.until) return period.prices;
+      }
+      return own(b.prices, model);
+    },
+    fast: b.fast,
+    long: b.long,
   };
   return {
-    computeCost: (usage, model, at) => costWith(priceAt, usage, model, at),
-    pricingKindOf: (model, at, speed) => kindWith(priceAt, model, at, speed),
+    computeCost: (usage, model, at) => costWith(lk, usage, model, at),
+    pricingKindOf: (model, at, speed) => kindWith(lk, model, at, speed),
     priceTable: () => tableOf(b),
   };
 }
