@@ -5,13 +5,13 @@ import path from 'node:path';
 import type { AgentInstaller } from './types.ts';
 import { EVENTS } from './config.ts';
 import type { ClaudeSettings } from './settings-io.ts';
-import { auditEvents, settingsInstaller } from './settings-installer.ts';
+import { auditEvents, settingsInstaller, HOOK_FIELDS } from './settings-installer.ts';
 import { inPath } from './detect.ts';
 
 export function auditSettings(
   settings: ClaudeSettings, desiredCommand: string | undefined,
 ): Array<{ event: string; installed: boolean; stale: boolean; others: number }> {
-  return auditEvents(settings, EVENTS, desiredCommand);
+  return auditEvents(settings, EVENTS, desiredCommand, HOOK_FIELDS.claude);
 }
 
 export const claudeInstaller: AgentInstaller = {

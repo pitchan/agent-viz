@@ -144,6 +144,7 @@ interface SessionBuffer {
   lastFailureSig: Map<string, LastFailureSig>;
   badInvocations: Map<string, number>;
   running: Map<string, RunningTool>;
+  endedFirst: Set<string>;
   lastEventAt: number | null;
   cwd: string;
 }
@@ -170,7 +171,9 @@ function emptyBuffer(): SessionBuffer {
     // "the fifth time today" stays true whether or not anyone read the first.
     badInvocations: new Map(), // agent:pattern → occurrences in this session
     running: new Map(),        // tool_use_id → in-flight tool record
-    lastEventAt: null,         // event time of the last event seen for the session
+    // Ends seen before their start: hooks run in the background are not written in order.
+    endedFirst: new Set(),     // tool_use_id whose PreToolUse has not arrived yet
+    lastEventAt: null,        // event time of the last event seen for the session
     cwd: '',                   // where the session runs — the panel groups by it
   };
 }
@@ -530,6 +533,7 @@ const DETECTORS: Record<AlertType, Detector> = {
       if (evt.cwd) buf.cwd = evt.cwd;
       const name = evt.hook_event_name;
       if (name === 'PreToolUse' && evt.tool_use_id) {
+        if (buf.endedFirst.delete(evt.tool_use_id)) return null;
         // Record enough to answer "what is it stuck on?" without going back to
         // the event stream: the panel reads this straight out of the alert.
         buf.running.set(evt.tool_use_id, {
@@ -540,9 +544,10 @@ const DETECTORS: Record<AlertType, Detector> = {
           ...actor(evt),
         });
       } else if ((name === 'PostToolUse' || name === 'PostToolUseFailure') && evt.tool_use_id) {
-        buf.running.delete(evt.tool_use_id);
+        if (!buf.running.delete(evt.tool_use_id)) buf.endedFirst.add(evt.tool_use_id);
       } else if (name === 'SessionEnd' || name === 'Stop') {
         buf.running.clear();
+        buf.endedFirst.clear();
       }
       return null;
     },

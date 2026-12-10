@@ -6,17 +6,17 @@ import type { AgentName, AgentOpts, AgentConfigEntry, AgentInstaller, ResolvedTa
 import { AGENT_CONFIG, GITIGNORE_EXTRAS } from './config.ts';
 import {
   readSettings, writeSettings, inspectEvent, refreshStaleCommand, addHook,
-  removeHook, hasHookForEvent,
-  type ClaudeSettings,
+  removeHook, hasHookForEvent, SYNC_HOOK,
+  type ClaudeSettings, type HookFields,
 } from './settings-io.ts';
 import { resolveScope, resolveHookCommand, ensureGitignore, findProjectRoot, scanInstalled } from './scopes.ts';
 import { backupHookFile } from './backup.ts';
 
 export function auditEvents(
-  settings: ClaudeSettings, events: string[], desiredCommand: string | undefined,
+  settings: ClaudeSettings, events: string[], desiredCommand: string | undefined, fields: HookFields,
 ): Array<{ event: string; installed: boolean; stale: boolean; others: number }> {
   return events.map(ev => {
-    const info = inspectEvent(settings, ev, desiredCommand);
+    const info = inspectEvent(settings, ev, desiredCommand, fields);
     return { event: ev, installed: info.present, stale: info.stale, others: info.others };
   });
 }
@@ -24,9 +24,16 @@ export function auditEvents(
 // Les seuls agents dont le fichier de hooks a cette forme : Copilot et Antigravity écrivent la leur.
 export type SettingsShapeAgent = Extract<AgentName, 'claude' | 'codex'>;
 
+// Claude Code lance un hook `async` sans l'attendre ; Codex ne documente pas ce champ.
+export const HOOK_FIELDS: Record<SettingsShapeAgent, HookFields> = {
+  claude: { ...SYNC_HOOK, async: true },
+  codex: SYNC_HOOK,
+};
+
 export function settingsInstaller(agent: SettingsShapeAgent): Omit<AgentInstaller, 'detect'> {
   const cfg: AgentConfigEntry = AGENT_CONFIG[agent];
   const events = cfg.events;
+  const fields = HOOK_FIELDS[agent];
 
   function hookIn(file: string): boolean {
     const settings = readSettings(file);
@@ -54,7 +61,7 @@ export function settingsInstaller(agent: SettingsShapeAgent): Omit<AgentInstalle
     const target = resolveScope({ scope, cwd, packageRoot, agent });
     const settings = readSettings(target.file);
     const cmd = resolveHookCommand({ packageRoot, agent });
-    return { ...target, audit: auditEvents(settings, events, cmd.command), command: cmd };
+    return { ...target, audit: auditEvents(settings, events, cmd.command, fields), command: cmd };
   }
 
   // action: 'noop' | 'installed' | 'updated' | 'installed+updated'
@@ -69,7 +76,7 @@ export function settingsInstaller(agent: SettingsShapeAgent): Omit<AgentInstalle
     const present: string[] = [];
     const coexisting: Record<string, number> = {};
     for (const ev of events) {
-      const info = inspectEvent(settings, ev, cmd.command);
+      const info = inspectEvent(settings, ev, cmd.command, fields);
       if (info.others > 0) coexisting[ev] = info.others;
       if (!info.present) missing.push(ev);
       else if (info.stale) updated.push(ev);
@@ -81,8 +88,8 @@ export function settingsInstaller(agent: SettingsShapeAgent): Omit<AgentInstalle
       return { target, action: 'noop', missing, updated, present, coexisting, command: cmd, backup: null, crossScope, note: null };
     }
 
-    for (const ev of updated) refreshStaleCommand(settings, ev, cmd.command);
-    for (const ev of missing) addHook(settings, ev, cmd.command);
+    for (const ev of updated) refreshStaleCommand(settings, ev, cmd.command, fields);
+    for (const ev of missing) addHook(settings, ev, cmd.command, fields);
     const backup = backupHookFile(target.file);
     writeSettings(target.file, settings);
 

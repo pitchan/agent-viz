@@ -83,6 +83,13 @@ export interface VizNode {
   _visible?: boolean;
 }
 
+// La fin d'un appel d'outil : son issue, l'événement qui la porte et son heure.
+export interface ToolEnd {
+  outcome: 'done' | 'error';
+  data: unknown;
+  endTime: string;
+}
+
 // La position animée d'un nœud (vis.nodes) — lerpée vers sa cible à chaque
 // frame (viz-canvas.ts), lue par les dessinateurs pour le rendu courant.
 export interface VisNode {
@@ -137,6 +144,9 @@ export const state = {
   // Appels d'outil terminés, réussis ou non, dont `toolsFailed` en échec. `toolOutcomes`
   // garde l'issue de chaque appel : une fin reçue deux fois ne compte qu'une fois.
   toolsCompleted: 0, toolsFailed: 0, toolOutcomes: new Map<string, 'done' | 'error'>(),
+  // Fins d'outil arrivées avant leur début : un hook lancé en arrière-plan ne garantit pas
+  // l'ordre d'écriture. Le début qui arrive ensuite les applique à son nœud.
+  earlyToolEnds: new Map<string, ToolEnd>(),
   filter: '', autoFit: true,
   timelineEntries: [] as TimelineEntry[],
   startTimes: new Map<string, string>(),
