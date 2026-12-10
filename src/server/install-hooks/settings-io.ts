@@ -11,6 +11,7 @@ export interface HookCommand {
   type: string;
   command?: string;
   timeout?: number;
+  async?: boolean;
   [key: string]: unknown;
 }
 export interface HookEntry {
@@ -69,17 +70,36 @@ export function hasHookForEvent(settings: ClaudeSettings, event: string): boolea
   return entries.some(entry => (entry.hooks || []).some(isAgentVizHook));
 }
 
+// Ce qu'une entrée agent-viz porte en plus de sa commande. `async` : l'agent lance le hook
+// sans l'attendre, ce qu'un hook qui ne renvoie aucune décision permet ; Claude Code seul le lit.
+export interface HookFields {
+  timeout: number;
+  async: boolean;
+}
+
+export const SYNC_HOOK: HookFields = { timeout: HOOK_TIMEOUT_SEC, async: false };
+
+function fieldsDiffer(h: HookCommand, fields: HookFields): boolean {
+  return h.timeout !== fields.timeout || (h.async === true) !== fields.async;
+}
+
+function writeFields(h: HookCommand, fields: HookFields): void {
+  h.timeout = fields.timeout;
+  if (fields.async) h.async = true;
+  else delete h.async;
+}
+
 // Inspect a single event slot. Returns:
 //   { present: bool      — at least one agent-viz hook is registered
 //     stale:   bool      — an agent-viz hook of standard shape has a command
-//                          ≠ desiredCommand OR a timeout ≠ desiredTimeout
+//                          ≠ desiredCommand OR fields ≠ the desired ones
 //                          (broken absolute path, obsolete npx version,
-//                          obsolete timeout from a pre-HOOK_TIMEOUT_SEC install)
+//                          obsolete timeout, missing async)
 //     others:  number    — count of non-agent-viz hooks on the same event
 //                          (these will run in parallel with ours)
 //   }
 export function inspectEvent(
-  settings: ClaudeSettings, event: string, desiredCommand: string | undefined, desiredTimeout: number = HOOK_TIMEOUT_SEC,
+  settings: ClaudeSettings, event: string, desiredCommand: string | undefined, fields: HookFields = SYNC_HOOK,
 ): { present: boolean; stale: boolean; others: number } {
   const entries = settings.hooks?.[event] || [];
   let present = false;
@@ -90,8 +110,7 @@ export function inspectEvent(
       if (isAgentVizHook(h)) {
         present = true;
         if (desiredCommand && isStandardShape(h.command)) {
-          if (h.command !== desiredCommand) stale = true;
-          if (h.timeout !== desiredTimeout) stale = true;
+          if (h.command !== desiredCommand || fieldsDiffer(h, fields)) stale = true;
         }
       } else {
         others++;
@@ -101,38 +120,38 @@ export function inspectEvent(
   return { present, stale, others };
 }
 
-// Rewrite the command + timeout of every standard-shape agent-viz hook on
+// Rewrite the command + fields of every standard-shape agent-viz hook on
 // `event` to the desired values. Custom-wrapper commands (non-standard shape)
 // are left alone — user explicitly added them. Returns the count of entries
 // actually mutated.
 export function refreshStaleCommand(
-  settings: ClaudeSettings, event: string, desiredCommand: string, desiredTimeout: number = HOOK_TIMEOUT_SEC,
+  settings: ClaudeSettings, event: string, desiredCommand: string, fields: HookFields = SYNC_HOOK,
 ): number {
   const entries = settings.hooks?.[event] || [];
   let updated = 0;
   for (const entry of entries) {
     for (const h of entry.hooks || []) {
       if (isAgentVizHook(h) && isStandardShape(h.command)) {
-        let touched = false;
-        if (h.command !== desiredCommand) { h.command = desiredCommand; touched = true; }
-        if (h.timeout !== desiredTimeout) { h.timeout = desiredTimeout; touched = true; }
-        if (touched) updated++;
+        if (h.command === desiredCommand && !fieldsDiffer(h, fields)) continue;
+        h.command = desiredCommand;
+        writeFields(h, fields);
+        updated++;
       }
     }
   }
   return updated;
 }
 
-export function addHook(settings: ClaudeSettings, event: string, command: string): void {
+export function addHook(settings: ClaudeSettings, event: string, command: string, fields: HookFields = SYNC_HOOK): void {
   // `??=` sur une propriété/un accès indexé : la LECTURE qui suit resterait
   // `HookEntry[] | undefined` pour TypeScript (la narrowing par assignation ne
   // traverse pas un accès indexé) — `??` + affectation rend la valeur finale
   // directement, sans changer ce qui est réellement écrit sur `settings`.
   const hooks = settings.hooks ?? (settings.hooks = {});
   const list = hooks[event] ?? (hooks[event] = []);
-  list.push({
-    hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_SEC }],
-  });
+  const hook: HookCommand = { type: 'command', command };
+  writeFields(hook, fields);
+  list.push({ hooks: [hook] });
 }
 
 export function removeHook(settings: ClaudeSettings, event: string): number {

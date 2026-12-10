@@ -412,6 +412,12 @@ Chaud, éphémère, purgé toutes les heures (`housekeep`, programmé dans
 `src/server/server.ts`). Le hook **n'attend jamais** le démon : un démon éteint
 ne ralentit pas la session de l'utilisateur.
 
+Claude Code n'attend pas non plus le hook : son entrée porte `"async": true`
+(`settings-installer.ts : HOOK_FIELDS`). Chaque événement a alors son propre
+processus, et la fin d'un outil peut être écrite avant son début : le graphe
+(`viz-graph.ts : earlyToolEnds`) et le chien de garde (`detector.ts : endedFirst`)
+acceptent cet ordre.
+
 ### Flux B — l'observatoire
 
 ```
@@ -571,15 +577,15 @@ ligne : un ancrage `fichier:ligne` qui a glissé reste vert.
 
 ## 9. La plomberie de test
 
-**Un seul exécuteur, un seul arbre de tests dans 290 fichiers.**
+**Un seul exécuteur, un seul arbre de tests dans 291 fichiers.**
 
 ```
-find tests -name "*.test.ts" | wc -l   → 290
-npx vitest run                          → tous passés, 290 fichiers
+find tests -name "*.test.ts" | wc -l   → 291
+npx vitest run                          → tous passés, 291 fichiers
 ```
 
 vitest est le seul exécuteur (`include: tests/**/*.test.ts` de
-`vitest.config.mts`), et 290 `.test.ts` en sont l'unique dialecte : tous
+`vitest.config.mts`), et 291 `.test.ts` en sont l'unique dialecte : tous
 écrivent l'API de vitest (`import { test, expect } from 'vitest'`). Aucun
 pont, aucun second exécuteur. `tests/repo/architecture-test-counts.test.ts`
 compare ces nombres au disque et nomme l'écart s'il diverge.

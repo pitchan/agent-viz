@@ -256,6 +256,8 @@ The first time you run `agent-viz`, it auto-registers hooks for each detected ag
 | Antigravity CLI | `~/.gemini/config/hooks.json` |
 | Codex | `~/.codex/hooks.json` |
 
+For Claude Code, each entry carries `"async": true`: the hook sends no decision back, so Claude Code starts it and goes on without waiting. An agent-viz entry without it is reported as stale by `install-hooks --check` and rewritten by the next `start` or `install-hooks`.
+
 Project scopes are opt-in. You only need the commands below in three situations:
 
 **1. You want to scope the hook to one repo (and share it with your team).** Commit it at project scope:
