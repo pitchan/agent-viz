@@ -1,7 +1,7 @@
 // Le bloc « Tarifs Anthropic » du panneau Tarifs : ce que dit une ligne en attente,
 // quand la vigie est passée pour la dernière fois, et ce qu'une vérification a rencontré.
 import { expect, test } from 'vitest';
-import { checkOutcome, driftTitle, pendingReason, ratesPerMTok, vigieStatus } from '../../src/web/observatory/format.ts';
+import { checkOutcome, driftRates, driftTitle, pendingReason, ratesPerMTok, vigieStatus } from '../../src/web/observatory/format.ts';
 
 const P = { input: 4e-6, output: 2e-5, cacheCreate: 5e-6, cacheRead: 2e-7 };
 
@@ -34,3 +34,15 @@ test('une adoption échouée nomme le modèle et la cause', () =>
 
 test('une vérification sans incident ne dit rien', () =>
   expect(checkOutcome({ failure: null, errors: [] })).toBeNull());
+
+test('un tarif en attente donne les prix d’Anthropic et les prix actuels', () =>
+  expect(driftRates({ official: P, embedded: { ...P, input: 3e-6 } })).toBe(
+    'Anthropic, $ par million : entrée 4,00 · sortie 20,00 · écriture cache 5,00 · relecture cache 0,20'
+    + ' — actuel : entrée 3,00 · sortie 20,00 · écriture cache 5,00 · relecture cache 0,20'));
+
+test('un tarif rapide en attente se lit à côté du tarif de base, avec le tarif rapide actuel', () =>
+  expect(driftRates({ official: P, embedded: P, fast: { ...P, input: 8e-6 }, embeddedFast: null })).toBe(
+    'Anthropic, $ par million : entrée 4,00 · sortie 20,00 · écriture cache 5,00 · relecture cache 0,20'
+    + ' — actuel : entrée 4,00 · sortie 20,00 · écriture cache 5,00 · relecture cache 0,20'
+    + ' ; mode rapide : entrée 8,00 · sortie 20,00 · écriture cache 5,00 · relecture cache 0,20'
+    + ' — actuel : aucun'));

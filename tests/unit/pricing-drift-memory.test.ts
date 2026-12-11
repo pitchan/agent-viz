@@ -59,3 +59,17 @@ test('l’instantané porte la date du dernier passage et les dérives en cours'
   expect(s.checkedAt).toBe('2026-09-23T00:00:00.000Z');
   expect(s.drifts.map(d => d.model)).toEqual(['claude-opus-5-5']);
 });
+
+test('une dérive revue avec un autre tarif rapide repart de sa nouvelle détection', () => {
+  // Arrange
+  const rapide = { input: 8e-6, output: 4e-5, cacheCreate: 1e-5, cacheRead: 4e-7 };
+  const changement = (fast: typeof rapide) => drift({ kind: 'tarif-different', embedded: P, fast, embeddedFast: null });
+  recordDrifts({ checkedAt: '2026-09-22T00:00:00.000Z', drifts: [changement(rapide)] });
+  recordDrifts({ checkedAt: '2026-09-23T00:00:00.000Z', drifts: [changement({ ...rapide, input: 9e-6 })] });
+
+  // Act
+  const d = driftFor('claude-opus-5-5');
+
+  // Assert
+  expect(d?.firstSeenAt).toBe('2026-09-23T00:00:00.000Z');
+});
