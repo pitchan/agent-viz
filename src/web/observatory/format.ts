@@ -345,6 +345,17 @@ export function ratesPerMTok(p: { input: number; output: number; cacheCreate: nu
   return `entrée ${n(p.input)} · sortie ${n(p.output)} · écriture cache ${n(p.cacheCreate)} · relecture cache ${n(p.cacheRead)}`;
 }
 
+type Rates = Parameters<typeof ratesPerMTok>[0];
+
+// Le tarif rapide ne se dit que quand la vigie l'a relevé : il a changé, ou le modèle est nouveau.
+export function driftRates(d: { official: Rates; embedded: Rates | null; fast?: Rates; embeddedFast?: Rates | null }): string {
+  const base = `Anthropic, $ par million : ${ratesPerMTok(d.official)}`
+    + (d.embedded ? ` — actuel : ${ratesPerMTok(d.embedded)}` : '');
+  if (d.fast === undefined) return base;
+  const actuel = d.embeddedFast === undefined ? '' : ` — actuel : ${d.embeddedFast === null ? 'aucun' : ratesPerMTok(d.embeddedFast)}`;
+  return `${base} ; mode rapide : ${ratesPerMTok(d.fast)}${actuel}`;
+}
+
 export function driftTitle(d: { model: string; kind: 'modele-nouveau' | 'tarif-different' }): string {
   return `${d.kind === 'modele-nouveau' ? 'Nouveau modèle' : 'Tarif changé'} : ${modelLabel(d.model)}`;
 }

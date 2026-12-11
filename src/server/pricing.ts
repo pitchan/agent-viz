@@ -30,6 +30,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
  *  `ModelPrices`) plus les métadonnées d'affichage, et les barèmes antérieurs
  *  datés (liste vide pour un modèle dont le tarif n'a jamais changé). */
 interface PriceEntry extends ModelPrices {
+  readonly fast: ModelPrices | null;
   readonly maxInput: number;
   readonly label: string;
   readonly history: readonly PricePeriod[];
@@ -46,7 +47,8 @@ function priceMap(): ReadonlyMap<string, PriceEntry> {
   const pricing = currentPricing();
   let map = maps.get(pricing);
   if (!map) {
-    map = new Map(pricing.priceTable().entries.map(e => [e.model, { ...e.current, maxInput: e.maxInput, label: e.label, history: e.history }]));
+    map = new Map(pricing.priceTable().entries.map(e =>
+      [e.model, { ...e.current, fast: e.fast, maxInput: e.maxInput, label: e.label, history: e.history }]));
     maps.set(pricing, map);
   }
   return map;
@@ -61,7 +63,7 @@ function getPrice(id: string | null | undefined, at?: string): PriceEntry | null
   if (!current) return null;
   const ts = at || new Date().toISOString();
   for (const period of current.history) {
-    if (ts < period.until) return { ...current, ...period.prices };
+    if (ts < period.until) return { ...current, ...period.prices, fast: period.fast ?? null };
   }
   return current;
 }
@@ -113,14 +115,21 @@ interface Drift {
   /** Fenêtre de contexte à retenir ; null quand la page des modèles ne porte pas ce
    *  modèle nouveau — il ne peut alors pas être adopté. */
   maxInput: number | null;
-  /** Tarif rapide et prompts longs d'un modèle nouveau, quand la page lui en donne. */
+  /** Tarif rapide de la page : celui d'un modèle nouveau, ou un tarif rapide qui a changé. */
   fast?: ModelPrices;
+  /** Le tarif rapide actuel quand `fast` le change ; null pour un modèle qui n'en avait pas. */
+  embeddedFast?: ModelPrices | null;
+  /** Prompts longs d'un modèle nouveau, quand la page lui en donne. */
   longPrompt?: LongPromptPrices;
 }
 
 const NO_TIERS: OfficialTiers = { fast: new Map(), longPrompt: new Map() };
 
 const FIELDS = ['input', 'output', 'cacheCreate', 'cacheRead'] as const;
+const differs = (local: ModelPrices, upstream: ModelPrices): boolean =>
+  FIELDS.some(f => Math.abs(local[f] - upstream[f]) > Math.abs(local[f]) * 1e-9);
+const sameFast = (a: ModelPrices | undefined, b: ModelPrices | undefined): boolean =>
+  (a === undefined || b === undefined ? a === b : FIELDS.every(f => a[f] === b[f]));
 
 // "New model" rule: a model ABSENT from the tariff is reported ONLY when its
 // version is ABOVE its family's known max. The page also lists retired models
@@ -150,10 +159,15 @@ function officialDrift(
       }
       continue;
     }
-    if (FIELDS.some(f => Math.abs(local[f] - upstream[f]) > Math.abs(local[f]) * 1e-9)) {
+    // Un modèle absent de la section du mode rapide n'est pas une dérive : un message
+    // rapide n'existe plus pour lui, son ancien tarif reste celui des messages passés.
+    const fast = tiers.fast.get(model);
+    const fastChanged = fast !== undefined && (local.fast === null || differs(local.fast, fast));
+    if (differs(local, upstream) || fastChanged) {
       drifts.push({
         model, kind: 'tarif-different', official: upstream, maxInput: local.maxInput,
         embedded: { input: local.input, output: local.output, cacheCreate: local.cacheCreate, cacheRead: local.cacheRead },
+        ...(fastChanged && { fast, embeddedFast: local.fast }),
       });
     }
   }
@@ -179,7 +193,7 @@ function recordDrifts(report: DriftReport): void {
   for (const d of report.drifts) {
     const seen = knownDrifts.get(d.model);
     const same = seen !== undefined && seen.kind === d.kind
-      && FIELDS.every(f => seen.official[f] === d.official[f]);
+      && FIELDS.every(f => seen.official[f] === d.official[f]) && sameFast(seen.fast, d.fast);
     next.set(d.model, { ...d, firstSeenAt: same ? seen.firstSeenAt : report.checkedAt });
   }
   knownDrifts.clear();

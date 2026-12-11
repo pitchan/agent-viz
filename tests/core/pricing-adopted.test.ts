@@ -6,6 +6,8 @@ import type { AdoptedPrice } from '../../src/engine/core/pricing.ts';
 
 const usage = { input_tokens: 1_000_000 };
 const OPUS_5 = { input: 5e-6, output: 2.5e-5, cacheCreate: 6.25e-6, cacheRead: 5e-7 };
+// Le tarif rapide d'Opus 5 dans la table embarquée : une période datée garde celui de son époque.
+const OPUS_5_RAPIDE = { input: 1e-5, output: 5e-5, cacheCreate: 1.25e-5, cacheRead: 1e-6 };
 
 function adoption(over: Partial<AdoptedPrice> = {}): AdoptedPrice {
   return {
@@ -95,7 +97,7 @@ test('priceTable range l’ancien tarif d’un tarif différent adopté dans l�
 
   // Assert
   expect(e?.current.input).toBe(4e-6);
-  expect(e?.history).toEqual([{ until: '2026-09-20T00:00:00.000Z', prices: OPUS_5 }]);
+  expect(e?.history).toEqual([{ until: '2026-09-20T00:00:00.000Z', prices: OPUS_5, fast: OPUS_5_RAPIDE }]);
 });
 
 test('un modèle non adopté porte `adopted: null`', () => {

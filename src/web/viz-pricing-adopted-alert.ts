@@ -10,7 +10,7 @@ import type { Adopted } from '../server/price-adoption.ts';
 import type { LiveAlert } from './viz-watchdog-client.ts';
 import { modelLabel, ratesPerMTok } from './observatory/format.ts';
 
-export type PricingAdoptedPayload = Pick<Adopted, 'model' | 'kind' | 'prices'>;
+export type PricingAdoptedPayload = Pick<Adopted, 'model' | 'kind' | 'prices' | 'fast'>;
 
 // Une phrase par nature de tarif appliqué. Un `kind` ajouté côté serveur sans sa
 // phrase ici ne compile pas.
@@ -28,7 +28,7 @@ export function pricingAdoptedAlert(p: PricingAdoptedPayload, receivedAt: number
     type: 'pricingAdopted',
     sessionId: '', agentId: '', agentType: '', cwd: '',
     toolName: p.model,
-    subject: `$ par million : ${ratesPerMTok(p.prices)}`,
+    subject: `$ par million : ${ratesPerMTok(p.prices)}${p.fast === undefined ? '' : ` ; mode rapide : ${ratesPerMTok(p.fast)}`}`,
     patternId: '',
     count: 1,
     // L'instant où l'onglet a reçu le message.

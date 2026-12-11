@@ -141,3 +141,16 @@ test('deux vérifications demandées ensemble passent l’une après l’autre',
   // Assert
   expect(journal).toEqual(['debut', 'fin', 'debut', 'fin']);
 });
+
+test('un tarif rapide appliqué est diffusé aux onglets avec le tarif de base', async () => {
+  // Arrange
+  const rapide = { ...P, input: 8e-6 };
+  const h = harness([drift({ model: 'claude-opus-5', kind: 'tarif-different' })],
+    async d => ({ model: d.model, kind: 'tarif-different', from: '2026-09-20T00:00:00.000Z', prices: P, fast: rapide }));
+
+  // Act
+  await h.service.checkPrices();
+
+  // Assert
+  expect(h.messages).toContainEqual({ type: 'pricingAdopted', model: 'claude-opus-5', kind: 'tarif-different', prices: P, fast: rapide });
+});

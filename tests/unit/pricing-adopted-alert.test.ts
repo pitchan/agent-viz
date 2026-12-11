@@ -44,3 +44,15 @@ test('un modèle nouveau et un tarif changé ne disent pas la même phrase', () 
     'Tarif Anthropic mis à jour : Opus 6',
   ]);
 });
+
+test('un tarif rapide appliqué se lit dans l’alerte après le tarif de base', () => {
+  // Arrange
+  const applique = { ...adoptedOf('claude-opus-4-8', 'tarif-different'), fast: { input: 1.2e-5, output: 6e-5, cacheCreate: 1.5e-5, cacheRead: 1.2e-6 } };
+
+  // Act
+  const alerte = pricingAdoptedAlert(applique, T);
+
+  // Assert
+  expect(alerte.subject).toBe('$ par million : entrée 4,00 · sortie 20,00 · écriture cache 5,00 · relecture cache 0,20'
+    + ' ; mode rapide : entrée 12,00 · sortie 60,00 · écriture cache 15,00 · relecture cache 1,20');
+});
