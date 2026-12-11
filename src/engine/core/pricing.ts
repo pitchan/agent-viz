@@ -73,6 +73,8 @@ const LONG_PROMPT_PRICES: Record<string, LongPromptPrices> = {
 export interface PricePeriod {
   until: string;
   prices: ModelPrices;
+  /** Tarif du mode rapide de la période ; absent quand le modèle n'en avait pas. */
+  fast?: ModelPrices;
 }
 
 // Zéro VOULU : modèles non facturables PAR NATURE — un 0 $ inscrit ici et commenté,
@@ -160,8 +162,11 @@ export interface AdoptedPrice {
   replaces: ModelPrices | null;
   adoptedAt: string;
   source: 'anthropic';
-  /** Tarif du mode rapide d'un modèle nouveau ; absent quand la page n'en donne pas. */
+  /** Tarif du mode rapide adopté ; absent quand la page n'en donne pas ou qu'il n'a pas changé. */
   fast?: ModelPrices;
+  /** Le tarif rapide que l'adoption datée remplace ; null quand le modèle n'en avait pas.
+   *  Présent avec `fast` sur un changement de tarif, absent sur un modèle nouveau. */
+  replacesFast?: ModelPrices | null;
   /** Tarif des prompts longs d'un modèle nouveau ; absent quand la page n'en donne pas. */
   longPrompt?: LongPromptPrices;
 }
@@ -179,12 +184,14 @@ export interface Pricing {
 // Ce que la formule lit du barème : le tarif daté, le tarif rapide et les prompts longs.
 interface Lookup {
   priceAt: (model: string, at: string) => ModelPrices | undefined;
-  fast: Record<string, ModelPrices>;
+  fastAt: (model: string, at: string) => ModelPrices | undefined;
   long: Record<string, LongPromptPrices>;
 }
 
 const FIELDS = ['input', 'output', 'cacheCreate', 'cacheRead'] as const;
 const samePrices = (a: ModelPrices, b: ModelPrices): boolean => FIELDS.every((f) => a[f] === b[f]);
+const sameOrNone = (a: ModelPrices | undefined, b: ModelPrices | null): boolean =>
+  (a === undefined || b === null ? a === undefined && b === null : samePrices(a, b));
 // Un id lu dans un transcript tiers ne doit jamais tomber sur une propriété héritée (`constructor`).
 const own = <T>(rec: Record<string, T>, key: string): T | undefined =>
   (Object.hasOwn(rec, key) ? rec[key] : undefined);
@@ -192,7 +199,8 @@ const own = <T>(rec: Record<string, T>, key: string): T | undefined =>
 // Seul `"fast"` change de barème ; un modèle sans tarif rapide rend undefined,
 // donc un coût inconnu, jamais le tarif normal.
 function pricesFor(lk: Lookup, norm: string, at: string | undefined, speed: unknown): ModelPrices | undefined {
-  return speed === 'fast' ? own(lk.fast, norm) : lk.priceAt(norm, at ?? new Date().toISOString());
+  const when = at ?? new Date().toISOString();
+  return speed === 'fast' ? lk.fastAt(norm, when) : lk.priceAt(norm, when);
 }
 
 /** Libellé lisible (« Opus 5.5 ») d'un id canonique ; l'id tel quel hors forme. */
@@ -321,7 +329,11 @@ function mergeAdopted(adopted: AdoptedPrices): Bareme {
         if (a.longPrompt !== undefined) long[model] = a.longPrompt;
       } else {
         if (current === undefined || a.replaces === null || !samePrices(current, a.replaces)) continue;
-        history[model] = [...(own(history, model) ?? []), { until: a.from, prices: current }];
+        const currentFast = own(fast, model);
+        if (a.fast !== undefined && !sameOrNone(currentFast, a.replacesFast ?? null)) continue;
+        history[model] = [...(own(history, model) ?? []),
+          { until: a.from, prices: current, ...(currentFast !== undefined && { fast: currentFast }) }];
+        if (a.fast !== undefined) fast[model] = a.fast;
       }
       prices[model] = a.prices;
       marks[model] = { source: a.source, adoptedAt: a.adoptedAt, from: a.from };
@@ -348,7 +360,8 @@ function tableOf(b: Bareme): PriceTable {
         label: info?.label ?? model,
         maxInput: info?.maxInput ?? 0,
         current: { ...prices },
-        history: (own(b.history, model) ?? []).map((p) => ({ until: p.until, prices: { ...p.prices } })),
+        history: (own(b.history, model) ?? []).map((p) =>
+          ({ until: p.until, prices: { ...p.prices }, ...(p.fast !== undefined && { fast: { ...p.fast } }) })),
         fast: fast === undefined ? null : { ...fast },
         longPrompt: long === undefined ? null : { above: long.above, prices: { ...long.prices } },
         adopted: mark === undefined ? null : { ...mark },
@@ -361,14 +374,16 @@ function tableOf(b: Bareme): PriceTable {
 /** Le barème du produit : table embarquée + prix adoptés. Aucune I/O. */
 export function createPricing(adopted: AdoptedPrices): Pricing {
   const b = mergeAdopted(adopted);
+  const periodAt = (model: string, at: string) => (own(b.history, model) ?? []).find((p) => at < p.until);
   const lk: Lookup = {
     priceAt: (model, at) => {
-      for (const period of own(b.history, model) ?? []) {
-        if (at < period.until) return period.prices;
-      }
-      return own(b.prices, model);
+      const period = periodAt(model, at);
+      return period !== undefined ? period.prices : own(b.prices, model);
     },
-    fast: b.fast,
+    fastAt: (model, at) => {
+      const period = periodAt(model, at);
+      return period !== undefined ? period.fast : own(b.fast, model);
+    },
     long: b.long,
   };
   return {

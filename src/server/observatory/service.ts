@@ -47,7 +47,9 @@ interface ServiceDeps {
   scanSinceDays: number;
 }
 
-interface PricingAdoptedMessage { type: 'pricingAdopted'; model: string; kind: Adopted['kind']; prices: Adopted['prices'] }
+interface PricingAdoptedMessage {
+  type: 'pricingAdopted'; model: string; kind: Adopted['kind']; prices: Adopted['prices']; fast?: Adopted['fast'];
+}
 interface PriceCheck extends DriftSnapshot {
   failure: string | null;
   adopted: Adopted[];
@@ -120,7 +122,10 @@ function createObservatoryService(deps: ServiceDeps) {
       .filter(r => !r.costComplete || (from !== null && r.endedAt !== null && r.endedAt >= from))
       .map(r => r.id));
     if (modelsInTranscripts().has(model)) {
-      broadcast({ type: 'pricingAdopted', model, kind: adopted.kind, prices: adopted.prices });
+      broadcast({
+        type: 'pricingAdopted', model, kind: adopted.kind, prices: adopted.prices,
+        ...(adopted.fast !== undefined && { fast: adopted.fast }),
+      });
     }
     await service.scan({ forceIds });
     return adopted;

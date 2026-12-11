@@ -10,7 +10,7 @@ import * as api from './api.ts';
 import { getState, subscribe, loadPricing } from './store.ts';
 import {
   formatTokens, formatUsdExact, formatUsdPerMTok, formatShare, modelLabel, adoptionNote,
-  driftTitle, ratesPerMTok, vigieStatus, pendingReason, checkOutcome,
+  driftRates, driftTitle, vigieStatus, pendingReason, checkOutcome,
   basisLabel, periodHeader, fastCostCell, fastTotalNote, fastRatesCell, longPromptRatesCell, type Period, type SummaryBasis,
 } from './format.ts';
 import { initPeriodSelector } from './period-selector.ts';
@@ -48,6 +48,7 @@ interface ModelCostsPayload {
 interface TariffPeriod {
   until: string;
   prices: { input: number; output: number };
+  fast?: { input: number; output: number };
 }
 
 interface TariffEntry {
@@ -90,6 +91,8 @@ interface PriceUpdate {
   kind: 'modele-nouveau' | 'tarif-different';
   official: { input: number; output: number; cacheCreate: number; cacheRead: number };
   embedded: { input: number; output: number; cacheCreate: number; cacheRead: number } | null;
+  fast?: { input: number; output: number; cacheCreate: number; cacheRead: number };
+  embeddedFast?: { input: number; output: number; cacheCreate: number; cacheRead: number } | null;
   maxInput: number | null;
 }
 
@@ -155,7 +158,8 @@ function buildCostTable(models: ModelCostRow[]) {
 function periodsCell(history: TariffPeriod[]) {
   if (!history.length) return '—';
   return history
-    .map(p => `jusqu’au ${p.until} : ${formatUsdPerMTok(p.prices.input)} entrée / ${formatUsdPerMTok(p.prices.output)} sortie`)
+    .map(p => `jusqu’au ${p.until} : ${formatUsdPerMTok(p.prices.input)} entrée / ${formatUsdPerMTok(p.prices.output)} sortie`
+      + (p.fast ? `, mode rapide ${fastRatesCell(p.fast)}` : ''))
     .join(' ; ');
 }
 
@@ -251,8 +255,7 @@ function buildUpdatesBlock(updates: PricingPayload['updates']) {
     title.className = 'pricing-notice-title';
     title.textContent = driftTitle(d);
     const rates = document.createElement('div');
-    rates.textContent = `Anthropic, $ par million : ${ratesPerMTok(d.official)}`
-      + (d.embedded ? ` — actuel : ${ratesPerMTok(d.embedded)}` : '');
+    rates.textContent = driftRates(d);
     const reason = document.createElement('div');
     reason.textContent = pendingReason(d);
     text.append(title, rates, reason);

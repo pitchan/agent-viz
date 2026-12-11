@@ -63,11 +63,18 @@ function entryOf(v: unknown, where: string): AdoptedPrice {
   const fast = v.fast === undefined ? undefined : (pricesOf(v.fast) ?? fail('fast : quatre tarifs finis ≥ 0 attendus'));
   const longPrompt = v.longPrompt === undefined ? undefined
     : (longPromptOf(v.longPrompt) ?? fail('longPrompt : { above: entier > 0, prices: quatre tarifs } attendu'));
-  // Le barème n'applique ces deux tarifs qu'à un modèle nouveau : ailleurs, ils seraient ignorés.
-  if (from !== null && (fast !== undefined || longPrompt !== undefined)) fail('fast et longPrompt ne vont qu’avec un modèle nouveau (from null)');
+  const replacesFast = v.replacesFast === undefined || v.replacesFast === null ? v.replacesFast
+    : (pricesOf(v.replacesFast) ?? fail('replacesFast : null ou quatre tarifs attendus'));
+  // Le barème n'applique les prompts longs qu'à un modèle nouveau, et un tarif rapide daté
+  // seulement s'il dit lequel il remplace : sans cela, ils seraient ignorés.
+  if (from !== null && longPrompt !== undefined) fail('longPrompt ne va qu’avec un modèle nouveau (from null)');
+  if (from !== null && fast !== undefined && replacesFast === undefined) fail('fast sur un changement de tarif exige replacesFast ; sinon, il ne va qu’avec un modèle nouveau (from null)');
+  if (from === null && replacesFast !== undefined) fail('replacesFast ne va qu’avec un changement de tarif (from renseigné)');
+  if (fast === undefined && replacesFast !== undefined) fail('replacesFast ne va qu’avec fast');
   return {
     prices, maxInput, from, replaces, adoptedAt, source: 'anthropic',
     ...(fast !== undefined && { fast }),
+    ...(replacesFast !== undefined && { replacesFast }),
     ...(longPrompt !== undefined && { longPrompt }),
   };
 }

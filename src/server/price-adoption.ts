@@ -18,7 +18,7 @@ interface AdoptionDeps {
 type ApplicableDrift = KnownDrift & { maxInput: number };
 const isApplicable = (d: KnownDrift): d is ApplicableDrift => d.maxInput !== null;
 
-interface Adopted { model: string; kind: KnownDrift['kind']; from: string | null; prices: ModelPrices }
+interface Adopted { model: string; kind: KnownDrift['kind']; from: string | null; prices: ModelPrices; fast?: ModelPrices }
 
 function createPriceAdoption(deps: AdoptionDeps) {
   return {
@@ -33,6 +33,7 @@ function createPriceAdoption(deps: AdoptionDeps) {
         adoptedAt: deps.now().toISOString(),
         source: 'anthropic',
         ...(drift.fast !== undefined && { fast: { ...drift.fast } }),
+        ...(!nouveau && drift.fast !== undefined && { replacesFast: drift.embeddedFast ? { ...drift.embeddedFast } : null }),
         ...(drift.longPrompt !== undefined && { longPrompt: { above: drift.longPrompt.above, prices: { ...drift.longPrompt.prices } } }),
       };
       const before = await deps.read();
@@ -40,7 +41,7 @@ function createPriceAdoption(deps: AdoptionDeps) {
       await deps.write(next);
       deps.apply(next);
       deps.forgetDrift(model);
-      return { model, kind: drift.kind, from: entry.from, prices: entry.prices };
+      return { model, kind: drift.kind, from: entry.from, prices: entry.prices, ...(entry.fast !== undefined && { fast: entry.fast }) };
     },
   };
 }
